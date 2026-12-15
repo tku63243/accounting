@@ -269,6 +269,13 @@ nav.tabbar{position:fixed;left:0;right:0;bottom:0;z-index:20;height:calc(var(--t
       <div id="budgetEdit"></div>
       <p class="small muted" style="margin:8px 0 0">留空 = 不設預算。大類預算計算該大類下所有子標籤的合計。</p>
     </div>
+
+    <h2>匯入資料</h2>
+    <div class="card">
+      <p class="small muted" style="margin:0 0 10px;line-height:1.6">選擇匯入檔（.json）。標籤和付款方式照名稱對應，缺的會自動新增；和現有記錄同一天、同金額的會略過，不會重複。</p>
+      <label class="btn ghost block" for="importFile">選擇匯入檔</label>
+      <input type="file" id="importFile" accept=".json,application/json" style="display:none">
+    </div>
   </section>
 </main>
 
@@ -1005,6 +1012,64 @@ $('#budgetEdit').addEventListener('change', e => {
   const v = parseInt(String(e.target.value).replace(/[^\d]/g, ''), 10);
   if (v > 0) S.config.budgets[id] = v; else delete S.config.budgets[id];
   touchConfig();
+});
+
+// 匯入（例如從天天記帳轉出的檔案）
+function ensureNode(list, name, extra) {
+  let n = list.find(x => x.name === name);
+  if (!n) {
+    n = { id: uid('t'), name, ...extra };
+    const other = list.findIndex(x => x.name === '其他'); // 新子項目放在「其他」前面
+    if (other >= 0 && !extra) list.splice(other, 0, n); else list.push(n);
+  }
+  if (n.archived) n.archived = false;
+  return n;
+}
+function mergeTree(tree, spec, prefix) {
+  for (const m of spec || []) {
+    const main = ensureNode(tree, m.name, { icon: m.icon || '•', children: [] });
+    if (!main.icon && m.icon && prefix === 't') main.icon = m.icon;
+    main.children = main.children || [];
+    for (const c of m.children || []) ensureNode(main.children, c);
+  }
+}
+function lookup(tree, main, sub) {
+  const m = tree.find(x => x.name === main);
+  if (!m) return null;
+  if (!sub) return m.id;
+  const c = (m.children || []).find(x => x.name === sub);
+  return c ? c.id : null;
+}
+$('#importFile').addEventListener('change', async e => {
+  const f = e.target.files[0]; e.target.value = '';
+  if (!f) return;
+  let data;
+  try { data = JSON.parse(await f.text()); } catch (err) { return toast('檔案格式錯誤'); }
+  if (data.format !== 'ledger-import' || !Array.isArray(data.records)) return toast('這不是記帳匯入檔');
+  const existingIds = new Set(S.records.map(r => r.id));
+  const dayAmt = new Set(S.records.filter(r => !r.id.startsWith('imp_')).map(r => r.date + '|' + r.amount));
+  const fresh = data.records.filter(r => !existingIds.has(r.id) && !dayAmt.has(r.date + '|' + r.amount));
+  const dupDay = data.records.filter(r => !existingIds.has(r.id) && dayAmt.has(r.date + '|' + r.amount));
+  const already = data.records.length - fresh.length - dupDay.length;
+  const dates = data.records.map(r => r.date).sort();
+  let msg = `來源：${data.source || '匯入檔'}（${dates[0]} ～ ${dates[dates.length - 1]}）\n將匯入 ${fresh.length} 筆，共 ${money(sum(fresh))}`;
+  if (dupDay.length) msg += `\n略過 ${dupDay.length} 筆（新 app 已有同日同金額的記錄）：\n` + dupDay.slice(0, 5).map(r => `・${r.date} ${money(r.amount)} ${r.note || ''}`).join('\n') + (dupDay.length > 5 ? '\n…' : '');
+  if (already) msg += `\n已匯入過 ${already} 筆，不再重複`;
+  if (!fresh.length) return askConfirm(msg, '知道了');
+  if (!await askConfirm(msg, '匯入')) return;
+  mergeTree(S.config.tags, data.tags, 't');
+  mergeTree(S.config.payments, data.payments, 'p');
+  const now = Date.now();
+  let n = 0;
+  for (const r of fresh) {
+    const tagId = lookup(S.config.tags, r.main, r.sub) || lookup(S.config.tags, r.main, null);
+    const payId = lookup(S.config.payments, r.payMain, r.paySub) || lookup(S.config.payments, r.payMain, null);
+    if (!tagId || !payId) continue;
+    const rec = { id: r.id, date: r.date, amount: r.amount, tagId, payId, note: r.note || '', source: 'manual', updatedAt: now + n };
+    upsertLocal(rec); S.queue.push({ type: 'upsert', record: rec }); n++;
+  }
+  touchConfig();
+  toast(`已匯入 ${n} 筆，正在同步到試算表…`, '', 3500);
 });
 
 // 月曆左右滑動換月
