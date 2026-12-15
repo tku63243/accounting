@@ -23,6 +23,9 @@
 html,body{margin:0;height:100%;background:var(--bg);color:var(--text);
   font-family:-apple-system,BlinkMacSystemFont,"PingFang TC","Noto Sans TC","Microsoft JhengHei",sans-serif;font-size:15px;
   overscroll-behavior:none}
+/* iOS 主畫面 app 的狀態列透明時，內容比螢幕短會讓底部列往上浮；讓頁面至少等於整個螢幕高 */
+html{min-height:calc(100% + env(safe-area-inset-top,0px))}
+main{min-height:calc(100vh - 60px)}
 button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
 input,select,textarea{font:inherit;font-size:16px;color:var(--text);background:var(--bg);border:1px solid var(--line);
   border-radius:10px;padding:10px 12px;width:100%;outline:none}
